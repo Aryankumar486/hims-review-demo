@@ -1,0 +1,10 @@
+import {mkdir,readFile,writeFile,cp} from 'node:fs/promises';
+const r=path=>readFile(path,'utf8');
+await mkdir('dist/server',{recursive:true});
+await mkdir('dist/.openai',{recursive:true});
+const core=(await r('worker/core.js')).replace(/^export /gm,'');
+const ui=(await r('worker/ui.js')).replace(/^export /gm,'');
+const entry=(await r('worker/index.js')).replace(/^import .*;\n/gm,'');
+await writeFile('dist/server/index.js',core+'\n'+ui+'\n'+entry);
+await cp('drizzle','dist/drizzle',{recursive:true});
+await cp('.openai/hosting.json','dist/.openai/hosting.json');
