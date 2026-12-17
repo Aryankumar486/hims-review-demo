@@ -1,4 +1,0 @@
-# HIMS client showcase
-Same role screens and print views as the HIMS local pilot, connected to an isolated, fictional browser adapter rather than the local clinic database. The published demo never connects to the clinic or evaluator deployments. Anyone with the link can select a demo role. This simulates access boundaries and is not a private authentication system. Records are seeded and modified in browser storage only. Do not enter actual patient information. Reset demo only affects this browser.
-
-Build from the HIMS project folder with python showcase/build.py. It reads the local pilot UI and print templates and writes the static browser demo into showcase-dist. A different output directory can be provided as the first argument. Run node --test showcase/test.mjs to test the public workflow separately.
