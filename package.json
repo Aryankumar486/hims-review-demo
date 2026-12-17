@@ -1,1 +1,17 @@
-{"name":"hims-demo","version":"1.0.0","private":true,"type":"module","engines":{"node":">=22.13"},"scripts":{"start":"node local.mjs","test":"node --test test.mjs"}}
+{
+  "name": "hims-demo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node local.mjs",
+    "test": "node --test test.mjs",
+    "clinic:setup": "node clinic/setup.mjs",
+    "clinic:start": "node clinic/server.mjs",
+    "clinic:test": "node --test clinic/clinic.test.mjs",
+    "test:all": "node --test test.mjs clinic/clinic.test.mjs"
+  }
+}

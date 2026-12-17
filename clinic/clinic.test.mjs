@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { openClinic } from './clinic.mjs';
+
+test('Individual login, clinical permissions, isolated clients, audit, and restore',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'clinic-check-'));
+ const filename=join(root,'a.sqlite'),restoredFile=join(root,'restored.sqlite'),alternateFile=join(root,'b.sqlite');
+ let a=await openClinic({filename,clinicName:'Synthetic Clinic A'}),b=await openClinic({filename:alternateFile,clinicName:'Synthetic Clinic B'}),restored;
+ const pwd='fictional-test-password-not-reused';
+ const ci=(name)=>name.toLowerCase()+'@example.test';
+ const base='http://127.0.0.1:4000';
+ async function req(instance,path,status,{cookie,data,origin,baseUrl=base}={}){
+  const resp=await instance.fetch(new Request(baseUrl+path,{method:data===undefined?'GET':'POST',headers:{...(cookie?{cookie}:{}),...(data===undefined?{}:{'Content-Type':'application/json',Origin:origin??baseUrl})},...(data===undefined?{}:{body:JSON.stringify(data)})}));
+  const result=resp.headers.get('content-type')?.includes('json')?await resp.json():await resp.text();
+  assert.equal(resp.status,status,JSON.stringify(result));return{resp,result};
+ }
+ const api=(instance,path,s,props)=>req(instance,'/api/'+path,s,props);
+ const login=async(instance,name)=> (await api(instance,'login',200,{data:{email:ci(name),password:pwd}})).resp.headers.get('set-cookie').split(';')[0];
+ const act=async(cookie,path,data,status=200)=> (await api(a,path,status,{cookie,data})).result;
+ try{
+  const home=await req(a,'/',200);assert.match(home.result,/USE FICTIONAL RECORDS/);
+  assert.match((await req(a,'/app.js',200)).result,/Assigned appointments/);
+  await req(a,'/',403,{baseUrl:'https://private-clinic.example'});
+  await a.bootstrap({email:ci('owner'),name:'Owner A',password:pwd});
+  await b.bootstrap({email:ci('owner'),name:'Owner B',password:pwd});
+  await assert.rejects(openClinic({filename,clinicName:'Synthetic Clinic B'}),/does not match/);
+  await api(a,'patients',401);
+  await api(a,'login',403,{data:{email:ci('owner'),password:pwd},origin:'https://other.test'});
+  const admin=await login(a,'owner'),otherAdmin=await login(b,'owner');
+  for(const [name,role] of [['desk','Reception'],['doctorone','Doctor'],['doctortwo','Doctor'],['cashier','Billing']]){
+   await act(admin,'staff',{name,email:ci(name),password:pwd,role},201);
+   await api(b,'login',401,{data:{email:ci(name),password:pwd}});
+  }
+  await api(b,'me',401,{cookie:admin});
+  await api(a,'me',401,{cookie:otherAdmin});
+  const desk=await login(a,'desk'),doc1=await login(a,'doctorone'),doc2=await login(a,'doctortwo'),billing=await login(a,'cashier');
+  await api(a,'patients',403,{cookie:admin});
+  await api(a,'staff',403,{cookie:desk});
+  const pat=await act(desk,'patients',{name:'River Demo',phone:'0000000000'},201);
+  assert.equal(pat.patient_number,'HIMS-0001');
+  const doctors=(await api(a,'doctors',200,{cookie:desk})).result;
+  const doctor=doctors.find(d=>d.name==='doctorone');
+  const details={patientId:pat.id,doctorId:doctor.id,slot:'2026-12-25T10:30'};
+  const app=await act(desk,'appointments',details,201);
+  await act(desk,'appointments',details,409);
+  await act(doc2,'notes',{id:app.id,note:'Unassigned'},404);
+  assert.equal((await api(a,'appointments',200,{cookie:doc2})).result.length,0);
+  await act(doc1,'notes',{id:app.id,note:'Synthetic observation'},200);
+  const doctorView=(await api(a,'appointments',200,{cookie:doc1})).result[0];
+  assert.equal(doctorView.status,'Completed');assert.equal(doctorView.note,'Synthetic observation');
+  await api(a,'prescriptions',403,{cookie:desk});
+  await api(a,'prescriptions',403,{cookie:billing});
+  await act(doc2,'prescriptions/start',{appointmentId:app.id},404);
+  const draft=await act(doc1,'prescriptions/start',{appointmentId:app.id},201);
+  assert.equal(draft.revision,1);
+  await act(doc1,'prescriptions/start',{appointmentId:app.id},409);
+  await act(doc1,'prescriptions/finalize',{id:draft.id},409);
+  await req(a,'/print/prescription/'+draft.id,404,{cookie:doc1});
+  const med={name:'Fictional item <test>',dose:'Demo dose',frequency:'Demo frequency',duration:'Demo duration'};
+  await act(doc2,'prescriptions/save',{id:draft.id,medications:[med]},404);
+  await act(doc1,'prescriptions/save',{id:draft.id,medications:[med],instructions:'Training notes'});
+  await act(doc1,'prescriptions/finalize',{id:draft.id});
+  await act(doc1,'prescriptions/save',{id:draft.id,medications:[{...med,name:'Changed'}]},404);
+  await req(a,'/print/prescription/'+draft.id,404,{cookie:doc2});
+  await req(a,'/print/prescription/'+draft.id,403,{cookie:billing});
+  const print1=(await req(a,'/print/prescription/'+draft.id,200,{cookie:doc1})).result;
+  assert.match(print1,/FICTIONAL TRAINING DOCUMENT/);
+  assert.match(print1,/Fictional item &lt;test&gt;/);
+  assert.doesNotMatch(print1,/<test>/);
+  const revised=await act(doc1,'prescriptions/start',{appointmentId:app.id},201);
+  assert.equal(revised.revision,2);
+  const rev=(await api(a,'prescriptions',200,{cookie:doc1})).result.find(x=>x.id===revised.id);
+  assert.equal(rev.supersedes_id,draft.id);assert.equal(rev.medications[0].name,med.name);
+  await act(doc1,'prescriptions/save',{id:revised.id,medications:[{...med,name:'Fictional revised item'}]});
+  await act(doc1,'prescriptions/finalize',{id:revised.id});
+  const oldPrint=(await req(a,'/print/prescription/'+draft.id,200,{cookie:doc1})).result;
+  assert.match(oldPrint,/HISTORICAL VERSION/);assert.doesNotMatch(oldPrint,/Fictional revised item/);
+
+  assert.equal(Object.hasOwn((await api(a,'appointments',200,{cookie:desk})).result[0],'note'),false);
+  await api(a,'appointments',403,{cookie:billing});
+  const billPatients=(await api(a,'billing-patients',200,{cookie:billing})).result;
+  assert.deepEqual(Object.keys(billPatients[0]).sort(),['id','name','patient_number']);
+  const admission=await act(desk,'admissions',{patientId:pat.id,doctorId:doctor.id,bedId:'101-a',reason:'Demo admission'},201);
+  assert.equal((await api(a,'beds',200,{cookie:desk})).result[0].status,'Occupied');
+  await act(desk,'admissions',{patientId:pat.id,doctorId:doctor.id,bedId:'101-a',reason:'Duplicate'},409);
+  assert.equal((await api(a,'admissions',200,{cookie:doc2})).result.length,0);
+  const discharge={id:admission.id,summary:'Fictional discharge'};
+  await act(doc2,'discharge',discharge,404);
+  const invoice=await act(billing,'invoices',{patientId:pat.id,admissionId:admission.id,items:[
+    {category:'Room / Bed',description:'Fictional room',quantity:'2',price:'400.00'},
+    {category:'Consultation',description:'Fictional fee',quantity:'1',price:'200.25'}
+  ]},201);
+  assert.match(invoice.number,/^INV-/);assert.equal(invoice.total,100025);
+  await act(billing,'payments',{id:invoice.id,amount:'1000.26'},409);
+  const p1=await act(billing,'payments',{id:invoice.id,amount:'200.25'});
+  assert.match(p1.number,/^RCPT-/);
+  let summary=(await api(a,'invoices',200,{cookie:billing})).result[0];
+  assert.equal(summary.items.length,2);assert.equal(summary.balance,80000);assert.equal(summary.status,'Partly paid');
+  await act(doc1,'discharge',discharge);
+  summary=(await api(a,'invoices',200,{cookie:billing})).result[0];
+  assert.equal(summary.balance,80000,'Financial balance remains after clinical discharge');
+  await act(billing,'payments',{id:invoice.id,amount:'800'});
+  summary=(await api(a,'invoices',200,{cookie:billing})).result[0];
+  assert.equal(summary.paid,100025);assert.equal(summary.status,'Paid');assert.equal(summary.receipts.length,2);
+  const printPath='/print/invoice/'+invoice.id;
+  await req(a,printPath,401);
+  await req(a,printPath,403,{cookie:doc1});
+  const billPrint=(await req(a,printPath,200,{cookie:billing})).result;
+  assert.match(billPrint,/INV-00001/);assert.match(billPrint,/HIMS-0001/);assert.match(billPrint,/Fictional room/);
+  assert.match(billPrint,/RCPT-00002/);assert.match(billPrint,/₹1,000.25/);assert.match(billPrint,/NOT A TAX INVOICE/);
+  assert.doesNotMatch(billPrint,/Synthetic observation|Fictional revised item|0000000000/);
+
+  assert.equal((await api(a,'beds',200,{cookie:desk})).result[0].status,'Available');
+  assert.equal(Object.hasOwn((await api(a,'admissions',200,{cookie:billing})).result[0],'summary'),false);
+  const audit=(await api(a,'audit',200,{cookie:admin})).result;
+  assert.ok(audit.some(x=>x.event==='PAYMENT_RECORDED'&&x.actor==='cashier'));
+  assert.equal(JSON.stringify(audit).includes('Synthetic observation'),false);
+  await act(admin,'staff/disable',{id:doctor.id});
+  await api(a,'appointments',401,{cookie:doc1});
+  a.close();a=null;
+  const sql=new DatabaseSync(filename);sql.prepare('VACUUM INTO ?').run(restoredFile);sql.close();
+  const legacy=new DatabaseSync(restoredFile);legacy.exec('DROP TABLE patient_numbers');legacy.close();
+  restored=await openClinic({filename:restoredFile,clinicName:'Synthetic Clinic A'});
+  const newDesk=await login(restored,'desk'),newBill=await login(restored,'cashier');
+  const migrated=(await api(restored,'patients',200,{cookie:newDesk})).result[0];
+  assert.equal(migrated.name,'River Demo');assert.equal(migrated.patient_number,'HIMS-0001');assert.equal(migrated.id,pat.id);
+  assert.equal((await api(restored,'appointments',200,{cookie:newDesk})).result[0].id,app.id);
+  assert.equal((await api(restored,'invoices',200,{cookie:newBill})).result[0].id,invoice.id);
+  const second=(await api(restored,'patients',201,{cookie:newDesk,data:{name:'River Demo',phone:'1111111111'}})).result;
+  assert.equal(second.patient_number,'HIMS-0002');assert.notEqual(second.id,migrated.id);
+  restored.close();restored=await openClinic({filename:restoredFile,clinicName:'Synthetic Clinic A'});
+  const nick=(await api(restored,'patients',200,{cookie:newDesk})).result.find(x=>x.id===pat.id);
+  assert.equal(nick.patient_number,'HIMS-0001');
+  assert.equal((await api(b,'staff',200,{cookie:otherAdmin})).result.length,1);
+ } finally{a?.close();b.close();restored?.close();rmSync(root,{recursive:true,force:true});}
+});

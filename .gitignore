@@ -2,3 +2,14 @@
 *.sqlite*
 dist/
 node_modules/
+
+/data/
+
+/showcase-dist/
+
+.env.*
+!.env.example
+data backup/
+data-backup*/
+HIMS-data-backup*/
+hims-code-backup-*/

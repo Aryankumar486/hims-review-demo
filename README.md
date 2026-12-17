@@ -1,6 +1,18 @@
-# HIMS · Patient Journey
+# HIMS · Clinic Upgrade
 
-[Live demo](https://hims-review-demo.thrivingchair256.chatgpt.site) · Reviewer login shared separately.
+Three views of the same project, each deliberately separate:
+
+| Version | Where to open | What it is for |
+| --- | --- | --- |
+| Public client showcase | [Open the interactive client demo](https://hims-clinic-showcase.thrivingchair256.chatgpt.site) | Try the four staff roles and sample documents without logging in. Changes stay in your browser. |
+| Local clinic pilot | [Setup and Windows run steps](clinic/README.md) | Individual staff logins, SQLite, appointments and bed allocation, prescriptions with version history, itemised billing and printable documents. |
+| CodeShape submission | [Original source snapshot](https://github.com/Aryankumar486/hims-review-demo/tree/codeshape-submission) | Original recruiter demo, not changed by this branch. |
+
+**Fictional data only.** Neither the public showcase nor the local pilot is intended for production patient care. Never commit a clinic database, staff credentials or backup copies.
+
+Run the original demo and clinic tests with `npm run test:all`. To build or test the public showcase, see [showcase/README.md](showcase/README.md).
+
+## Original CodeShape instructions
 
 A fictional hospital training demo for the CodeShape Round 1 technical assignment. Do not use real patient data or make clinical decisions with this application.
 
@@ -38,7 +50,7 @@ Open http://localhost:3000 in a browser. Windows users can copy .env.example usi
 
 ## Deployment
 
-For a Node host with durable storage, set HIMS_ADMIN_PASSWORD, HIMS_RECEPTION_PASSWORD and PORT; set HIMS_DB_PATH to a persistent volume path and PUBLIC_ORIGIN to your HTTPS origin. Start with `node local.mjs`. The API is served on the same origin at `/api`. For a Cloudflare Worker deploy, copy .openai/hosting.example.json to .openai/hosting.json and configure your project ID, run `node scripts/bundle.mjs`, apply drizzle/0001.sql to D1, bind the database as DB and provide the two password hashes as secrets. See `npm test` for verification of the workflow and persistence.
+For a Node host with durable storage, set HIMS_ADMIN_PASSWORD, HIMS_RECEPTION_PASSWORD and PORT; set HIMS_DB_PATH to a persistent volume path and PUBLIC_ORIGIN to your HTTPS origin. Start with `node local.mjs`. The API is served on the same origin at `/api`. For a Cloudflare Worker deploy, bundle the Worker, apply drizzle/0001.sql to D1, bind the database as DB and provide the two password hashes as secrets. See `npm test` for verification of the workflow and persistence.
 
 ## API summary
 
@@ -64,3 +76,7 @@ All listed actions except health and login require a valid session. Action reque
 ## AI and third-party disclosure
 
 OpenAI ChatGPT assisted materially with architecture, generated code, documentation and tests. The app uses Node.js and browser platform APIs; Cloudflare D1 is an optional deployment service. No real patient records or third-party templates are included.
+
+## Private clinic pilot
+
+For the staff-account and private clinic upgrade, see [clinic/README.md](clinic/README.md). The original public demo is unchanged. The clinic pilot is for local evaluation with fictional records only.
